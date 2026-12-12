@@ -330,7 +330,7 @@ AudioOutput updateAudio(){
 
   int32_t body = (int32_t)((uint8_t)body_env.next()) * (int8_t)body_osc.next();
 
-  int32_t mixed = (body * BODY_MIX_NUM) >> 3;        // body takes 7/8 of full scale
+  int32_t mixed = (body * BODY_MIX_NUM) >> 3;        // body takes BODY_MIX_NUM/8 of full scale
 
   // into the +/-8191 range, then the accent boost, then the drive switch: the
   // shaper rounds off whatever overshoot that leaves, so nothing hard-clips
