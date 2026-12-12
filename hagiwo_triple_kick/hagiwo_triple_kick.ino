@@ -12,10 +12,10 @@
 
     A0  pitch pot      the original FRQ pot
     A7  pitch CV       the original V/oct input, sampled at each trigger
-    A3  decay pot      P1, wired to the A3 footprint
-    A5  decay CV       P1 CV jack
-    A1  click pot      P2, wired to the A1 footprint
-    A4  click CV       P2 CV jack
+    A3  decay pot      the P1 pot (the two pot bodies are mounted swapped)
+    A4  decay CV       the P1 CV jack
+    A1  click pot      the P2 pot
+    A5  click CV       the P2 CV jack
     A6  accent in      the original gain input, now an accent input
     A2  trigger        the original mode CV jack, used as the trigger input
     D4  switch         drive switch, FM position (SW1 closed)
@@ -62,13 +62,13 @@
 // ---------------------------------------------------------------- pin map --
 #define PITCH_POT_PIN   A0
 #define PITCH_CV_PIN    A7
-// The P1 (decay) and P2 (click) units sit swapped on this board: P1 -- pot and
-// jack together -- is wired to A3/A5 and P2 to A1/A4. Flip the four pins here if
-// a differently wired board shows up.
+// On this board the two pot bodies are mounted swapped but the two jacks are
+// not: decay is the A3 pot with the A4 jack, click the A1 pot with the A5 jack.
+// Flip these four pins if a differently wired board shows up.
 #define DECAY_POT_PIN   A3
-#define DECAY_CV_PIN    A5
+#define DECAY_CV_PIN    A4
 #define CLICK_POT_PIN   A1
-#define CLICK_CV_PIN    A4
+#define CLICK_CV_PIN    A5
 #define GAIN_CV_PIN     A6
 #define TRIGGER_PIN     A2
 #define SW_PIN_1         4
@@ -104,24 +104,30 @@ constexpr uint8_t  ENV_LEVEL_D    = 128;
 constexpr uint8_t  ENV_LEVEL_S    = 32;
 constexpr uint8_t  ENV_LEVEL_R    = 0;
 
-// Click: a short burst from its own oscillator, ADDED to the body (never a
+// Click: a short beater tick from its own oscillator, ADDED to the body (never a
 // crossfade, which would thin the body out as the pot is turned up).
-constexpr int16_t  CLICK_FREQ_HZ   = 2200;
+//
+// Keep this LOW and SHORT. At an audio rate of 16384 Hz and a 512 cell table,
+// 2200 Hz means only 7.4 samples per cycle: the staircase that the PWM output
+// reconstructs is a buzzing mess, and at full level it wrecked the kick. 1200 Hz
+// still reads as an attack transient, and a 6 ms total envelope keeps the grit
+// from turning into a tone.
+constexpr int16_t  CLICK_FREQ_HZ   = 1200;
 constexpr uint16_t CLICK_ENV_A_MS  = 1;
-constexpr uint16_t CLICK_ENV_D_MS  = 8;
+constexpr uint16_t CLICK_ENV_D_MS  = 3;
 constexpr uint16_t CLICK_ENV_S_MS  = 0;
-constexpr uint16_t CLICK_ENV_R_MS  = 3;
+constexpr uint16_t CLICK_ENV_R_MS  = 2;
 constexpr uint8_t  CLICK_LEVEL_A   = 255;
-constexpr uint8_t  CLICK_LEVEL_D   = 96;
+constexpr uint8_t  CLICK_LEVEL_D   = 80;
 constexpr uint8_t  CLICK_LEVEL_S   = 0;
 constexpr uint8_t  CLICK_LEVEL_R   = 0;
-constexpr uint8_t  CLICK_MAX_LEVEL = 110;  // the click's share of the mix at full pot
+constexpr uint8_t  CLICK_MAX_LEVEL = 60;   // the click's share of the mix at full pot
 
 // Output. The body and the click are mixed against the +/-8191 internal range
 // and shifted by this, with the body taking BODY_MIX_NUM/8 of full scale, so the
 // sum cannot hard-clip a normal hit.
 constexpr uint8_t  OUTPUT_SHIFT = 2;
-constexpr uint8_t  BODY_MIX_NUM = 7;
+constexpr uint8_t  BODY_MIX_NUM = 6;   // body share of full scale, out of 8
 
 // Drive switch. Positions keep the engine order of the original triple VCO
 // firmware (SW1 closed = FM, both open = chord, SW2 closed = additive); the
@@ -130,20 +136,23 @@ constexpr uint8_t  DRIVE_FM       = 0;   // harshest
 constexpr uint8_t  DRIVE_CHORD    = 1;   // gentlest
 constexpr uint8_t  DRIVE_ADDITIVE = 2;   // in between
 
-// Accent input on A6, the original gain jack, normalled to 5 V. A cable resting
-// below ACCENT_THRESHOLD accents every hit; a gate that goes high just before
-// the trigger accents that one hit.
-constexpr uint16_t ACCENT_THRESHOLD = 900;   // ADC counts, about 4.4 V
-constexpr uint16_t ACCENT_EDGE_RISE = 800;
-constexpr uint16_t ACCENT_EDGE_FALL = 400;
-constexpr uint32_t ACCENT_EDGE_US   = 40000; // an edge this recent counts
-constexpr uint16_t ACCENT_Q8        = 384;   // 256 = no boost, 384 = about +3.5 dB
+// Accent input on A6, the original gain jack, normalled to 5 V. Nothing patched
+// parks at full scale, so "the accent input is high at this trigger" alone cannot
+// tell a patched gate from the normalled line: the input is only treated as
+// patched once it has been seen low, and that is forgotten if it stays high.
+// This accents the hits whose gate is actually high, instead of every hit while a
+// cable is plugged in.
+constexpr uint16_t ACCENT_LOW_LEVEL  = 300;      // ADC counts, about 1.5 V
+constexpr uint16_t ACCENT_HIGH_LEVEL = 600;      // about 2.9 V, so a 3.3 V gate counts
+constexpr uint32_t ACCENT_PATCH_US   = 5000000;  // low seen this recently = patched
+constexpr uint16_t ACCENT_Q8         = 448;      // 256 = no boost, 448 = about +4.9 dB
 
-// The RGB LED is wired through a common anode: a pin pulled LOW lights it.
-constexpr bool LED_ACTIVE_LOW = true;
+// The RGB LED on this board lights on a HIGH pin (common cathode). Idle is dark;
+// the flash is long enough to read the colour.
+constexpr bool LED_ACTIVE_LOW = false;
 
 constexpr uint32_t TRIGGER_DEBOUNCE_US = 4000;  // ignore re-triggers inside this
-constexpr uint32_t LED_FLASH_US        = 60000;
+constexpr uint32_t LED_FLASH_US        = 180000;
 
 // ---------------------------------------------------------------- globals ---
 ADSR<AUDIO_RATE, AUDIO_RATE> body_env;
@@ -159,8 +168,8 @@ volatile uint32_t last_trigger_us = 0;
 uint16_t pitch_pot = 0, decay_pot = 0, click_pot = 0;
 uint16_t pitch_cv = 0, decay_cv = 0, click_cv = 0, gain_cv = 1023;
 
-uint16_t gain_last = 1023;                  // previous accent reading, for edges
-uint32_t accent_edge_us = 0;                // last rising edge on the accent input
+uint32_t accent_low_us = 0;                 // last time the accent input read low
+bool     accent_seen_low = false;           // has a jack ever pulled it low
 uint16_t accent_q8 = 256;                    // 256 = normal hit, more = accented
 uint8_t  drive_mode = DRIVE_CHORD;
 uint32_t glide_steps = 0, glide_counter = 0;
@@ -189,15 +198,17 @@ inline int16_t cleanClip(int32_t x){
   return (int16_t)x;
 }
 
-// Soft saturator: three linear segments with a 1/2 then 1/16 slope, so it
-// rounds peaks off without a multiply or divide in the audio path.
+// Soft saturator: linear up to 7000, then a 1/8 slope, then a 1/64 slope, so a
+// normal hit passes almost untouched and only the peaks get rounded off. An
+// earlier version started its knee at 4096, which squashed every hit -- that is
+// why the gentlest switch position sounded noisier than the middle one.
 inline int16_t softClip(int32_t x){
   int32_t s = (x < 0) ? -1 : 1;
   uint32_t a = (x < 0) ? (uint32_t)(-x) : (uint32_t)x;
   uint32_t y;
-  if      (a <= 4096) y = a;
-  else if (a <= 8192) y = 4096 + ((a - 4096) >> 1);
-  else                y = 6144 + ((a - 8192) >> 4);
+  if      (a <= 7000)  y = a;
+  else if (a <= 14000) y = 7000 + ((a - 7000) >> 3);
+  else                 y = 7875 + ((a - 14000) >> 6);
   if (y > 8191) y = 8191;
   return (int16_t)(s * (int32_t)y);
 }
@@ -207,9 +218,9 @@ inline int16_t softClip(int32_t x){
 inline int16_t hardDrive(int32_t x, uint8_t gain_shift){ return cleanClip(x << gain_shift); }
 
 inline int16_t shape(int32_t x){
-  if (drive_mode == DRIVE_FM)       return hardDrive(x, 2);   // x4 into the clip
-  if (drive_mode == DRIVE_ADDITIVE) return hardDrive(x, 1);   // x2
-  return softClip(x);                                        // chord: gentlest
+  if (drive_mode == DRIVE_FM)       return hardDrive(x, 2);   // x4 into the clip, harsh
+  if (drive_mode == DRIVE_ADDITIVE) return softClip(x << 1);  // x2 into the soft knee
+  return softClip(x);                                        // chord: nearly untouched
 }
 
 // -------------------------------------------------------------- read in ----
@@ -226,12 +237,11 @@ void read_inputs(){
   } else {
     decay_cv  = mozziAnalogRead(DECAY_CV_PIN);
     click_cv  = mozziAnalogRead(CLICK_CV_PIN);
-    gain_last = gain_cv;
     gain_cv   = mozziAnalogRead(GAIN_CV_PIN);
-    // a gate that goes high on the accent input accents the hit it fires with,
-    // even if it stays high afterwards
-    if (gain_last < ACCENT_EDGE_FALL && gain_cv > ACCENT_EDGE_RISE)
-      accent_edge_us = mozziMicros();
+    if (gain_cv < ACCENT_LOW_LEVEL){       // a patched jack sits low between hits
+      accent_low_us = mozziMicros();
+      accent_seen_low = true;
+    }
   }
 }
 
@@ -273,7 +283,7 @@ void latch_and_start(float body_hz, float decay_ms, uint8_t click_mix, uint16_t 
 
   click_level = (uint8_t)((uint16_t)click_mix * CLICK_MAX_LEVEL / 255);
   if (accent_mult > 256){                          // an accented hit is brighter
-    click_level = (uint8_t)(((uint16_t)click_level * 5) / 4);
+    click_level = (uint8_t)(((uint16_t)click_level * 3) / 2);
     if (click_level > 255) click_level = 255;
   }
   if (click_level > 0){
@@ -314,11 +324,10 @@ void updateControl(){
     if (c > 1.0f) c = 1.0f;
     uint8_t click_mix = (uint8_t)(c * 255.0f);
 
-    // accent: a cable resting low on A6 accents every hit, a gate on it
-    // accents the hit it fires with
-    uint16_t accent_mult = 256;
-    if (gain_cv < ACCENT_THRESHOLD || (mozziMicros() - accent_edge_us) < ACCENT_EDGE_US)
-      accent_mult = ACCENT_Q8;
+    // accent: only the hits whose gate is actually high on the accent input
+    bool accent_patched = accent_seen_low &&
+                          (mozziMicros() - accent_low_us) < ACCENT_PATCH_US;
+    uint16_t accent_mult = (accent_patched && gain_cv > ACCENT_HIGH_LEVEL) ? ACCENT_Q8 : 256;
 
     latch_and_start(body_hz, decay_ms, click_mix, accent_mult);
 

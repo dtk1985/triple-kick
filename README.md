@@ -21,18 +21,18 @@ three-position drive switch.
 | --- | --- | --- |
 | A0 | pitch pot | FRQ pot |
 | A7 | pitch CV, 1 V/oct | V/oct input |
-| A3 | decay pot | P1 pot |
-| A5 | decay CV | P1 CV jack |
-| A1 | click pot | P2 pot |
-| A4 | click CV | P2 CV jack |
+| A3 | decay pot | P2 pot |
+| A4 | decay CV | P1 CV jack |
+| A1 | click pot | P1 pot |
+| A5 | click CV | P2 CV jack |
 | A6 | accent in | gain input |
 | A2 | trigger in | mode CV jack |
 | D4, D5 | drive switch | engine switch |
 | D6, D7, D8 | RGB LED | LEDs |
 
-The two pot/jack units sit swapped on this board: the P1 unit (decay) is wired
-to A3/A5 and the P2 unit (click) to A1/A4. The four `..._PIN` defines at the top
-of the sketch are the only place to change that.
+The two pot BODIES are mounted swapped on this board, the two jacks are not:
+decay is the A3 pot with the A4 jack, click the A1 pot with the A5 jack. The four
+`..._PIN` defines at the top of the sketch are the only place to change that.
 | D9, D10 | audio out | audio out |
 
 ## Controls
@@ -43,12 +43,12 @@ of the sketch are the only place to change that.
 | pitch CV | 1 V/oct, sampled at every trigger, so the kick follows a sequence. |
 | decay pot | 20-1200 ms, exponential. The pot means what it says: the envelope lasts about that long. |
 | decay CV | adds up to 60 % of extra decay. |
-| click pot | level of the click burst, 0-100 %. The click is *added* to the body, so turning it up never thins the body out. |
+| click pot | level of the beater tick, 0-100 %. A 1200 Hz burst with a 6 ms envelope, *added* to the body so turning it up never thins the body out. Keep the frequency low and the burst short: at this audio rate a higher click is only a few samples per cycle and the PWM staircase turns it into a buzz. |
 | click CV | adds to the click level, in the same units. |
-| accent in | accents the hit. The jack is normalled to 5 V, so unpatched is a normal hit. A cable resting low on it accents every hit; a gate that goes high just before the trigger accents that one hit (+3.5 dB and a brighter click). |
+| accent in | accents the hit. The jack is normalled to 5 V, so unpatched is a normal hit; a cable patched with no gate is a normal hit too; a gate that is high at that trigger accents it (+4.9 dB and a brighter click). The firmware only treats the input as patched once it has seen it low, otherwise the normalled 5 V would accent everything. |
 | trigger | any gate on the mode jack; a rising edge fires, with a 4 ms debounce so a bouncing edge cannot double-hit. |
-| switch | drive, in the original engine order: the chord position is the gentlest (soft knee, no extra gain), the additive position drives 2x into a clip, the FM position 4x -- the harshest. |
-| LED | orange flash on a trigger. The RGB LED is wired through a common anode on this board, so `LED_ACTIVE_LOW` inverts the drive. |
+| switch | drive, in the original engine order: chord is nearly untouched (a soft knee that only rounds the peaks), additive drives 2x into that knee, FM 4x into a hard clip -- the harshest. |
+| LED | a 180 ms orange flash on each trigger, dark otherwise. The LED on this board lights on a HIGH pin, so `LED_ACTIVE_LOW` is off; flip it for a board wired the other way. |
 
 ## Build and flash
 
@@ -71,7 +71,7 @@ The Nano clones on these boards usually carry the old bootloader. If the upload
 stops with `not in sync: resp=0x00`, add `:cpu=atmega328old` to the FQBN
 (`flash.sh` tries both for you). On a CH340 board it is the same story.
 
-Size: 9020 bytes of flash (29 %), 932 bytes of RAM (45 %).
+Size: 9170 bytes of flash (29 %), 931 bytes of RAM (45 %).
 
 ## How it differs from the original triple VCO firmware
 
