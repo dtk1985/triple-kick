@@ -4,8 +4,8 @@ Kick drum firmware for the **HAGIWO 019/022/023 triple oscillator** board as
 built by [Testbild-synth](https://github.com/Testbild-synth/HAGIWO_arduino_oscillator)
 - the same 4 HP Arduino Nano board the original triple VCO firmware runs on.
 Flash it and the module stops being a VCO: it becomes a bass drum synth, an
-808-flavoured kick with a tunable body, a separate click, an accent input and a
-three-position drive switch.
+808-flavoured kick with a tunable body, a sweep-depth attack control, an accent
+input and a three-position drive switch.
 
 ## Hardware
 
@@ -23,15 +23,15 @@ three-position drive switch.
 | A7 | pitch CV, 1 V/oct | V/oct input |
 | A3 | decay pot | P2 pot |
 | A4 | decay CV | P1 CV jack |
-| A1 | click pot | P1 pot |
-| A5 | click CV | P2 CV jack |
+| A1 | sweep pot | P2 pot |
+| A5 | sweep CV | P2 CV jack |
 | A6 | accent in | gain input |
 | A2 | trigger in | mode CV jack |
 | D4, D5 | drive switch | engine switch |
-| D6, D7, D8 | RGB LED | LEDs |
+| D6, D7, D8 | RGB LED (green, blue, red) | LEDs |
 
 The two pot BODIES are mounted swapped on this board, the two jacks are not:
-decay is the A3 pot with the A4 jack, click the A1 pot with the A5 jack. The four
+decay is the A3 pot with the A4 jack, the sweep pot the A1 one with the A5 jack. The four
 `..._PIN` defines at the top of the sketch are the only place to change that.
 | D9, D10 | audio out | audio out |
 
@@ -39,16 +39,16 @@ decay is the A3 pot with the A4 jack, click the A1 pot with the A5 jack. The fou
 
 | control | what it does |
 | --- | --- |
-| pitch pot | body frequency, 35-100 Hz, exponential, so the whole travel is useful. The attack sweeps down from 3.5x the body frequency. |
+| pitch pot | body frequency, 35-100 Hz, exponential, so the whole travel is useful. |
 | pitch CV | 1 V/oct, sampled at every trigger, so the kick follows a sequence. |
 | decay pot | 20-1200 ms, exponential. The pot means what it says: the envelope lasts about that long. |
 | decay CV | adds up to 60 % of extra decay. |
-| click pot | level of the beater tick, 0-100 %. A 1200 Hz burst with a 6 ms envelope, *added* to the body so turning it up never thins the body out. Keep the frequency low and the burst short: at this audio rate a higher click is only a few samples per cycle and the PWM staircase turns it into a buzz. |
-| click CV | adds to the click level, in the same units. |
-| accent in | accents the hit. The jack is normalled to 5 V, so unpatched is a normal hit; a cable patched with no gate is a normal hit too; a gate that is high at that trigger accents it (+4.9 dB and a brighter click). The firmware only treats the input as patched once it has seen it low, otherwise the normalled 5 V would accent everything. |
+| sweep pot | how far above the body the attack starts, 1x (no sweep, a plain sine) to 4.5x (a hard snap). The start frequency is capped at 700 Hz: pushed into the kHz range the sine table only has a handful of samples per cycle and the reconstruction turns into the crackle this firmware used to have. |
+| sweep CV | adds to the sweep depth, in the same units. |
+| accent in | accents the hit. The jack is normalled to 5 V, so unpatched is a normal hit; a cable patched with no gate is a normal hit too; a gate that is high at that trigger accents it (about +4 dB). The firmware only treats the input as patched once it has seen it low, otherwise the normalled 5 V would accent everything. |
 | trigger | any gate on the mode jack; a rising edge fires, with a 4 ms debounce so a bouncing edge cannot double-hit. |
-| switch | drive, in the original engine order: chord is nearly untouched (a soft knee that only rounds the peaks), additive drives 2x into that knee, FM 4x into a hard clip -- the harshest. |
-| LED | a 180 ms orange flash on each trigger, dark otherwise. The LED on this board lights on a HIGH pin, so `LED_ACTIVE_LOW` is off; flip it for a board wired the other way. |
+| switch | drive, climbing from one end to the other: position 1 is nearly untouched (a soft knee that only rounds the peaks), the middle drives 2x into that knee, position 3 is 4x into a hard clip -- the harshest. |
+| LED | a 180 ms flash (D8 red + D6 green) on each trigger, dark otherwise. The LED on this board lights on a HIGH pin, so `LED_ACTIVE_LOW` is off; flip it for a board wired the other way. |
 
 ## Build and flash
 
@@ -71,14 +71,14 @@ The Nano clones on these boards usually carry the old bootloader. If the upload
 stops with `not in sync: resp=0x00`, add `:cpu=atmega328old` to the FQBN
 (`flash.sh` tries both for you). On a CH340 board it is the same story.
 
-Size: 9170 bytes of flash (29 %), 931 bytes of RAM (45 %).
+Size: 8694 bytes of flash (28 %), 867 bytes of RAM (42 %).
 
 ## How it differs from the original triple VCO firmware
 
-* two oscillators - a sine body with a pitch sweep, plus a separate click
-  oscillator, each with its own envelope
-* the click is added to the body instead of crossfaded into it, with the mix
-  scaled so a full click cannot clip the output
+* one sine oscillator with a pitch sweep whose depth is a front panel control,
+  so the attack transient comes from the sweep rather than from a second
+  oscillator (an added high frequency click at this audio rate is a handful of
+  samples per cycle, and it buzzed instead of sharpening the attack)
 * envelope and sweep times are real milliseconds (Mozzi's `ADSR` takes ms, and
   its `Line` takes a step count - the sweep derives its steps from `AUDIO_RATE`)
 * the gain input is an accent input: a cable resting low on it accents every
@@ -88,12 +88,11 @@ Size: 9170 bytes of flash (29 %), 931 bytes of RAM (45 %).
 ## Tweaking
 
 Everything worth touching is a `#define` or `constexpr` at the top of
-`hagiwo_triple_kick.ino`: pitch range and sweep ratio, decay range, envelope
-fractions, click frequency and level, the mix headroom (`BODY_MIX_NUM` and
-`OUTPUT_SHIFT`), the accent threshold and boost, the drive amounts per switch
-position, trigger debounce, LED flash length. The body and the click are mixed
-so that a full click still fits the +/-8191 range -- overshooting that range is
-what used to make the click crackle.
+`hagiwo_triple_kick.ino`: pitch range, the sweep depth range and its 700 Hz
+ceiling, decay range, envelope fractions, the mix headroom (`BODY_MIX_NUM` and
+`OUTPUT_SHIFT`, which also decide how loud the accent can get before the shaper
+flattens it), the accent levels and boost, the drive amounts, trigger debounce,
+LED flash length.
 
 ## Credits
 

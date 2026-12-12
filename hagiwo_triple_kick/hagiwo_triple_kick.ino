@@ -3,9 +3,10 @@
   ------------------
   Kick drum firmware for the Testbild-synth / HAGIWO "HAGIWO 019/022/023 Triple
   oscillator" 4 HP board -- the same hardware the original triple VCO firmware
-  runs on. It turns that board into a bass drum synth: one sine oscillator with
-  a pitch sweep, a separate click oscillator, an accent input, a three-position
-  drive switch and an RGB trigger LED.
+  runs on. It turns that board into a bass drum synth: one sine oscillator with a
+  pitch sweep, an accent input, a three-position drive switch and an RGB trigger
+  LED. The attack transient comes from the sweep rather than from a separate
+  click oscillator -- see the note on the sweep parameters.
 
   Pin map (follows the board and the original triple VCO firmware, NOT the
   outdated arduino_pins.txt in the old repository):
@@ -14,15 +15,15 @@
     A7  pitch CV       the original V/oct input, sampled at each trigger
     A3  decay pot      the P1 pot (the two pot bodies are mounted swapped)
     A4  decay CV       the P1 CV jack
-    A1  click pot      the P2 pot
-    A5  click CV       the P2 CV jack
+    A1  sweep pot      the P2 pot: pitch sweep depth
+    A5  sweep CV       the P2 CV jack
     A6  accent in      the original gain input, now an accent input
     A2  trigger        the original mode CV jack, used as the trigger input
     D4  switch         drive switch, FM position (SW1 closed)
     D5  switch         drive switch, additive position (SW2 closed)
-    D6  LED red
-    D7  LED green
-    D8  LED blue
+    D6  LED green
+    D7  LED blue
+    D8  LED red
     D9  audio out      Mozzi two-pin PWM, high bits
     D10 audio out      Mozzi two-pin PWM, low bits
 
@@ -43,9 +44,11 @@
    - The drive switch keeps the original engine order -- FM / chord / additive,
      as read in the triple VCO firmware -- and maps those engines to drive
      amounts in the order he asked for: chord the gentlest, FM the harshest.
-   - The three-phase envelope and the click are mixed so that the body plus a
-     full click still fits the +/-8191 range. A mix that overshoots is what made
-     the click crackle as soon as the pot was opened.
+   - There is no click oscillator. A separate click burst at 1200-2200 Hz is
+     only a few samples per cycle at this audio rate, and the staircase the PWM
+     output rebuilds out of it is a buzz that swamps the kick instead of
+     sharpening its attack. The sweep depth is the attack control instead: the
+     same oscillator starting higher is both cleaner and more useful.
 */
 
 #define MOZZI_AUDIO_MODE MOZZI_OUTPUT_2PIN_PWM
@@ -63,26 +66,33 @@
 #define PITCH_POT_PIN   A0
 #define PITCH_CV_PIN    A7
 // On this board the two pot bodies are mounted swapped but the two jacks are
-// not: decay is the A3 pot with the A4 jack, click the A1 pot with the A5 jack.
-// Flip these four pins if a differently wired board shows up.
+// not: decay is the A3 pot with the A4 jack, the sweep pot is the A1 one with
+// the A5 jack. Flip these four pins if a differently wired board shows up.
 #define DECAY_POT_PIN   A3
 #define DECAY_CV_PIN    A4
-#define CLICK_POT_PIN   A1
-#define CLICK_CV_PIN    A5
+#define SWEEP_POT_PIN   A1
+#define SWEEP_CV_PIN    A5
 #define GAIN_CV_PIN     A6
 #define TRIGGER_PIN     A2
 #define SW_PIN_1         4
 #define SW_PIN_2         5
-#define LED_RED_PIN      6
-#define LED_GREEN_PIN    7
-#define LED_BLUE_PIN     8
+#define LED_RED_PIN      8   // verified on the board: D8 red, D6 green, D7 blue
+#define LED_GREEN_PIN    6
+#define LED_BLUE_PIN     7
 
 // ------------------------------------------------------------ parameters ---
 // Pitch: the pot tunes the BODY frequency exponentially, the V/oct jack
 // transposes it in octaves and the attack sweeps up from SWEEP_RATIO x body.
 constexpr float BODY_FREQ_MIN   = 35.0f;   // Hz, pot fully left
 constexpr float BODY_FREQ_MAX   = 100.0f;  // Hz, pot fully right
-constexpr float SWEEP_RATIO     = 3.5f;    // start = body x this (+1.8 octaves)
+constexpr float SWEEP_RATIO_MIN = 1.0f;    // sweep pot fully left: no sweep, plain sine
+constexpr float SWEEP_RATIO_MAX = 4.5f;    // sweep pot fully right: a hard snap
+// Ceiling for the start frequency. A 512 cell sine table at 16384 Hz only gets
+// about five samples per cycle by 3 kHz, and the staircase the PWM output rebuilds
+// out of that is heard as crackle and grit -- exactly what a separate high
+// frequency click burst used to do. Keep the sweep in the range a kick actually
+// uses: a beater snap, not a high beep.
+constexpr float SWEEP_START_MAX_HZ = 700.0f;
 constexpr float PITCH_CV_OCTAVES = 5.0f;   // 1 V/oct across a 0-5 V jack
 
 // Decay: exponential, so the pot is useful over its whole travel.
@@ -104,30 +114,12 @@ constexpr uint8_t  ENV_LEVEL_D    = 128;
 constexpr uint8_t  ENV_LEVEL_S    = 32;
 constexpr uint8_t  ENV_LEVEL_R    = 0;
 
-// Click: a short beater tick from its own oscillator, ADDED to the body (never a
-// crossfade, which would thin the body out as the pot is turned up).
-//
-// Keep this LOW and SHORT. At an audio rate of 16384 Hz and a 512 cell table,
-// 2200 Hz means only 7.4 samples per cycle: the staircase that the PWM output
-// reconstructs is a buzzing mess, and at full level it wrecked the kick. 1200 Hz
-// still reads as an attack transient, and a 6 ms total envelope keeps the grit
-// from turning into a tone.
-constexpr int16_t  CLICK_FREQ_HZ   = 1200;
-constexpr uint16_t CLICK_ENV_A_MS  = 1;
-constexpr uint16_t CLICK_ENV_D_MS  = 3;
-constexpr uint16_t CLICK_ENV_S_MS  = 0;
-constexpr uint16_t CLICK_ENV_R_MS  = 2;
-constexpr uint8_t  CLICK_LEVEL_A   = 255;
-constexpr uint8_t  CLICK_LEVEL_D   = 80;
-constexpr uint8_t  CLICK_LEVEL_S   = 0;
-constexpr uint8_t  CLICK_LEVEL_R   = 0;
-constexpr uint8_t  CLICK_MAX_LEVEL = 60;   // the click's share of the mix at full pot
-
-// Output. The body and the click are mixed against the +/-8191 internal range
-// and shifted by this, with the body taking BODY_MIX_NUM/8 of full scale, so the
-// sum cannot hard-clip a normal hit.
+// Output. The body is mixed against the +/-8191 internal range and shifted by
+// this, taking BODY_MIX_NUM/8 of full scale, so a normal hit does not clip and
+// only an accented one reaches the shaper.
 constexpr uint8_t  OUTPUT_SHIFT = 2;
-constexpr uint8_t  BODY_MIX_NUM = 6;   // body share of full scale, out of 8
+constexpr uint8_t  BODY_MIX_NUM = 5;   // body share of full scale, out of 8:
+                                        // leaves room for the accent to be louder
 
 // Drive switch. Positions keep the engine order of the original triple VCO
 // firmware (SW1 closed = FM, both open = chord, SW2 closed = additive); the
@@ -145,7 +137,9 @@ constexpr uint8_t  DRIVE_ADDITIVE = 2;   // in between
 constexpr uint16_t ACCENT_LOW_LEVEL  = 300;      // ADC counts, about 1.5 V
 constexpr uint16_t ACCENT_HIGH_LEVEL = 600;      // about 2.9 V, so a 3.3 V gate counts
 constexpr uint32_t ACCENT_PATCH_US   = 5000000;  // low seen this recently = patched
-constexpr uint16_t ACCENT_Q8         = 448;      // 256 = no boost, 448 = about +4.9 dB
+constexpr uint16_t ACCENT_Q8         = 448;      // 256 = no boost, 448 = about +4.9 dB.
+                                                 // The base level above is chosen so this
+                                                 // boost is heard, not squashed by the shaper.
 
 // The RGB LED on this board lights on a HIGH pin (common cathode). Idle is dark;
 // the flash is long enough to read the colour.
@@ -156,24 +150,22 @@ constexpr uint32_t LED_FLASH_US        = 180000;
 
 // ---------------------------------------------------------------- globals ---
 ADSR<AUDIO_RATE, AUDIO_RATE> body_env;
-ADSR<AUDIO_RATE, AUDIO_RATE> click_env;
 Oscil<512, AUDIO_RATE> body_osc(SIN512_DATA);
-Oscil<512, AUDIO_RATE> click_osc(SIN512_DATA);
 Line<uint32_t> glide;                       // phase increment sweep
 
 volatile bool trigger_event = false;
 volatile bool last_trigger_state = false;
 volatile uint32_t last_trigger_us = 0;
 
-uint16_t pitch_pot = 0, decay_pot = 0, click_pot = 0;
-uint16_t pitch_cv = 0, decay_cv = 0, click_cv = 0, gain_cv = 1023;
+uint16_t pitch_pot = 0, decay_pot = 0, sweep_pot = 0;
+uint16_t pitch_cv = 0, decay_cv = 0, sweep_cv = 0, gain_cv = 1023;
 
 uint32_t accent_low_us = 0;                 // last time the accent input read low
 bool     accent_seen_low = false;           // has a jack ever pulled it low
 uint16_t accent_q8 = 256;                    // 256 = normal hit, more = accented
 uint8_t  drive_mode = DRIVE_CHORD;
 uint32_t glide_steps = 0, glide_counter = 0;
-uint8_t  click_level = 0;
+float    sweep_depth = 3.5f;                 // set at each trigger
 bool     led_active = false;
 uint32_t led_end_us = 0;
 
@@ -232,11 +224,11 @@ void read_inputs(){
   if (group == 0){
     pitch_pot = mozziAnalogRead(PITCH_POT_PIN);
     decay_pot = mozziAnalogRead(DECAY_POT_PIN);
-    click_pot = mozziAnalogRead(CLICK_POT_PIN);
+    sweep_pot = mozziAnalogRead(SWEEP_POT_PIN);
     pitch_cv  = mozziAnalogRead(PITCH_CV_PIN);
   } else {
     decay_cv  = mozziAnalogRead(DECAY_CV_PIN);
-    click_cv  = mozziAnalogRead(CLICK_CV_PIN);
+    sweep_cv  = mozziAnalogRead(SWEEP_CV_PIN);
     gain_cv   = mozziAnalogRead(GAIN_CV_PIN);
     if (gain_cv < ACCENT_LOW_LEVEL){       // a patched jack sits low between hits
       accent_low_us = mozziMicros();
@@ -248,14 +240,15 @@ void read_inputs(){
 void read_switch(){
   bool sw1_open = digitalRead(SW_PIN_1);   // pull-ups: open = HIGH
   bool sw2_open = digitalRead(SW_PIN_2);
-  if      (!sw1_open) drive_mode = DRIVE_FM;        // FM position
-  else if (!sw2_open) drive_mode = DRIVE_ADDITIVE;  // additive position
-  else                drive_mode = DRIVE_CHORD;     // chord position
+  if      (!sw1_open) drive_mode = DRIVE_FM;        // one end: hard clip
+  else if (!sw2_open) drive_mode = DRIVE_CHORD;     // the other end: gentlest
+  else                drive_mode = DRIVE_ADDITIVE;  // middle: in between
 }
 
 // ------------------------------------------------------------ the kick -----
-void latch_and_start(float body_hz, float decay_ms, uint8_t click_mix, uint16_t accent_mult){
+void latch_and_start(float body_hz, float decay_ms, float sweep, uint16_t accent_mult){
   accent_q8 = accent_mult;
+  sweep_depth = sweep;
   uint16_t d = (uint16_t)decay_ms;
 
   uint16_t t_d = (uint16_t)(d * ENV_D_FRACTION);
@@ -268,9 +261,9 @@ void latch_and_start(float body_hz, float decay_ms, uint8_t click_mix, uint16_t 
   body_env.setTimes(KICK_ATTACK_MS, t_d, t_s, t_r);
   body_env.setLevels(ENV_LEVEL_A, ENV_LEVEL_D, ENV_LEVEL_S, ENV_LEVEL_R);
 
-  // pitch sweep: from body x SWEEP_RATIO down to body, in real milliseconds
-  float start_hz = body_hz * SWEEP_RATIO;
-  if (start_hz > 3000.0f) start_hz = 3000.0f;
+  // pitch sweep: from body x sweep depth down to body, in real milliseconds
+  float start_hz = body_hz * sweep_depth;
+  if (start_hz > SWEEP_START_MAX_HZ) start_hz = SWEEP_START_MAX_HZ;
   uint16_t sweep_ms = (uint16_t)(decay_ms / 12.0f);
   if (sweep_ms < SWEEP_MIN_MS) sweep_ms = SWEEP_MIN_MS;
   if (sweep_ms > SWEEP_MAX_MS) sweep_ms = SWEEP_MAX_MS;
@@ -280,18 +273,6 @@ void latch_and_start(float body_hz, float decay_ms, uint8_t click_mix, uint16_t 
   glide_steps = ((uint32_t)(AUDIO_RATE / 1000)) * sweep_ms;
   glide.set(inc_start, inc_end, glide_steps);
   glide_counter = glide_steps;
-
-  click_level = (uint8_t)((uint16_t)click_mix * CLICK_MAX_LEVEL / 255);
-  if (accent_mult > 256){                          // an accented hit is brighter
-    click_level = (uint8_t)(((uint16_t)click_level * 3) / 2);
-    if (click_level > 255) click_level = 255;
-  }
-  if (click_level > 0){
-    click_env.setTimes(CLICK_ENV_A_MS, CLICK_ENV_D_MS, CLICK_ENV_S_MS, CLICK_ENV_R_MS);
-    click_env.setLevels(CLICK_LEVEL_A, CLICK_LEVEL_D, CLICK_LEVEL_S, CLICK_LEVEL_R);
-    click_osc.setFreq((int)CLICK_FREQ_HZ);
-    click_env.noteOn();
-  }
 
   body_env.noteOn();
 }
@@ -319,17 +300,18 @@ void updateControl(){
     if (d > 1.6f) d = 1.6f;
     float decay_ms = DECAY_MIN_MS * powf(DECAY_MAX_MS / DECAY_MIN_MS, d);
 
-    // click: added to the body, both sides scaled in the same 0..1 units
-    float c = potNorm(click_pot) + potNorm(click_cv);
-    if (c > 1.0f) c = 1.0f;
-    uint8_t click_mix = (uint8_t)(c * 255.0f);
+    // sweep depth: how far above the body the attack starts, the CV adding to
+    // the pot in the same 0..1 units
+    float s = potNorm(sweep_pot) + potNorm(sweep_cv);
+    if (s > 1.0f) s = 1.0f;
+    float sweep = SWEEP_RATIO_MIN + s * (SWEEP_RATIO_MAX - SWEEP_RATIO_MIN);
 
     // accent: only the hits whose gate is actually high on the accent input
     bool accent_patched = accent_seen_low &&
                           (mozziMicros() - accent_low_us) < ACCENT_PATCH_US;
     uint16_t accent_mult = (accent_patched && gain_cv > ACCENT_HIGH_LEVEL) ? ACCENT_Q8 : 256;
 
-    latch_and_start(body_hz, decay_ms, click_mix, accent_mult);
+    latch_and_start(body_hz, decay_ms, sweep, accent_mult);
 
     setLed(true, true, false);   // orange
     led_active = true;
@@ -340,7 +322,6 @@ void updateControl(){
 // ------------------------------------------------------------- audio -------
 AudioOutput updateAudio(){
   body_env.update();
-  click_env.update();
 
   if (glide_counter){
     body_osc.setPhaseInc(glide.next());
@@ -350,10 +331,6 @@ AudioOutput updateAudio(){
   int32_t body = (int32_t)((uint8_t)body_env.next()) * (int8_t)body_osc.next();
 
   int32_t mixed = (body * BODY_MIX_NUM) >> 3;        // body takes 7/8 of full scale
-  if (click_level){
-    int32_t click = (int32_t)((uint8_t)click_env.next()) * (int8_t)click_osc.next();
-    mixed += (click * click_level) / 255;            // additive, not a crossfade
-  }
 
   // into the +/-8191 range, then the accent boost, then the drive switch: the
   // shaper rounds off whatever overshoot that leaves, so nothing hard-clips
@@ -380,10 +357,10 @@ ISR(PCINT1_vect){
 void setup(){
   pinMode(PITCH_POT_PIN, INPUT);
   pinMode(DECAY_POT_PIN, INPUT);
-  pinMode(CLICK_POT_PIN, INPUT);
+  pinMode(SWEEP_POT_PIN, INPUT);
   pinMode(PITCH_CV_PIN, INPUT);
   pinMode(DECAY_CV_PIN, INPUT);
-  pinMode(CLICK_CV_PIN, INPUT);
+  pinMode(SWEEP_CV_PIN, INPUT);
   pinMode(GAIN_CV_PIN, INPUT);
   pinMode(TRIGGER_PIN, INPUT);
   pinMode(SW_PIN_1, INPUT_PULLUP);
@@ -395,7 +372,6 @@ void setup(){
   setLed(false, false, false);
 
   body_osc.setTable(SIN512_DATA);
-  click_osc.setTable(SIN512_DATA);
 
   PCMSK1 |= _BV(PCINT10);
   PCICR  |= _BV(PCIE1);
