@@ -4,22 +4,22 @@
   Kick drum firmware for the Testbild-synth / HAGIWO "HAGIWO 019/022/023 Triple
   oscillator" 4 HP board -- the same hardware the original triple VCO firmware
   runs on. It turns that board into a bass drum synth: one sine oscillator with
-  a pitch sweep, a separate click oscillator, a VCA on the gain input, a
-  three-position drive switch and an RGB trigger LED.
+  a pitch sweep, a separate click oscillator, an accent input, a three-position
+  drive switch and an RGB trigger LED.
 
   Pin map (follows the board and the original triple VCO firmware, NOT the
   outdated arduino_pins.txt in the old repository):
 
     A0  pitch pot      the original FRQ pot
     A7  pitch CV       the original V/oct input, sampled at each trigger
-    A1  decay pot      the original P1 pot
-    A4  decay CV       the original P1 CV jack
-    A3  click pot      the original P2 pot
-    A5  click CV       the original P2 CV jack
-    A6  gain CV        the original gain input: a VCA, normalled to 5 V = full
+    A3  decay pot      P1, wired to the A3 footprint
+    A5  decay CV       P1 CV jack
+    A1  click pot      P2, wired to the A1 footprint
+    A4  click CV       P2 CV jack
+    A6  accent in      the original gain input, now an accent input
     A2  trigger        the original mode CV jack, used as the trigger input
-    D4  switch         three-position switch, position 1
-    D5  switch         three-position switch, position 3 (middle = both open)
+    D4  switch         drive switch, FM position (SW1 closed)
+    D5  switch         drive switch, additive position (SW2 closed)
     D6  LED red
     D7  LED green
     D8  LED blue
@@ -38,6 +38,14 @@
      entries: queueing more channels per control cycle than the stack holds
      silently drops the last ones. read_inputs() therefore reads alternating
      groups of at most four channels.
+   - The RGB LED is wired through a common anode on this board, so a channel
+     lights when its pin is pulled LOW (LED_ACTIVE_LOW).
+   - The drive switch keeps the original engine order -- FM / chord / additive,
+     as read in the triple VCO firmware -- and maps those engines to drive
+     amounts in the order he asked for: chord the gentlest, FM the harshest.
+   - The three-phase envelope and the click are mixed so that the body plus a
+     full click still fits the +/-8191 range. A mix that overshoots is what made
+     the click crackle as soon as the pot was opened.
 */
 
 #define MOZZI_AUDIO_MODE MOZZI_OUTPUT_2PIN_PWM
@@ -54,10 +62,13 @@
 // ---------------------------------------------------------------- pin map --
 #define PITCH_POT_PIN   A0
 #define PITCH_CV_PIN    A7
-#define DECAY_POT_PIN   A1
-#define DECAY_CV_PIN    A4
-#define CLICK_POT_PIN   A3
-#define CLICK_CV_PIN    A5
+// The P1 (decay) and P2 (click) units sit swapped on this board: P1 -- pot and
+// jack together -- is wired to A3/A5 and P2 to A1/A4. Flip the four pins here if
+// a differently wired board shows up.
+#define DECAY_POT_PIN   A3
+#define DECAY_CV_PIN    A5
+#define CLICK_POT_PIN   A1
+#define CLICK_CV_PIN    A4
 #define GAIN_CV_PIN     A6
 #define TRIGGER_PIN     A2
 #define SW_PIN_1         4
@@ -104,12 +115,33 @@ constexpr uint8_t  CLICK_LEVEL_A   = 255;
 constexpr uint8_t  CLICK_LEVEL_D   = 96;
 constexpr uint8_t  CLICK_LEVEL_S   = 0;
 constexpr uint8_t  CLICK_LEVEL_R   = 0;
-constexpr uint8_t  CLICK_MAX_LEVEL = 150;  // 255 = the click alone fills the mix
+constexpr uint8_t  CLICK_MAX_LEVEL = 110;  // the click's share of the mix at full pot
 
-// Output: shift 2 is hot, 3 is 6 dB quieter and cleaner.
+// Output. The body and the click are mixed against the +/-8191 internal range
+// and shifted by this, with the body taking BODY_MIX_NUM/8 of full scale, so the
+// sum cannot hard-clip a normal hit.
 constexpr uint8_t  OUTPUT_SHIFT = 2;
+constexpr uint8_t  BODY_MIX_NUM = 7;
 
-// Drive switch: 0 = clean clip, 1 = soft knee, 2 = hard drive.
+// Drive switch. Positions keep the engine order of the original triple VCO
+// firmware (SW1 closed = FM, both open = chord, SW2 closed = additive); the
+// drive amounts are mapped so chord is the gentlest and FM the harshest.
+constexpr uint8_t  DRIVE_FM       = 0;   // harshest
+constexpr uint8_t  DRIVE_CHORD    = 1;   // gentlest
+constexpr uint8_t  DRIVE_ADDITIVE = 2;   // in between
+
+// Accent input on A6, the original gain jack, normalled to 5 V. A cable resting
+// below ACCENT_THRESHOLD accents every hit; a gate that goes high just before
+// the trigger accents that one hit.
+constexpr uint16_t ACCENT_THRESHOLD = 900;   // ADC counts, about 4.4 V
+constexpr uint16_t ACCENT_EDGE_RISE = 800;
+constexpr uint16_t ACCENT_EDGE_FALL = 400;
+constexpr uint32_t ACCENT_EDGE_US   = 40000; // an edge this recent counts
+constexpr uint16_t ACCENT_Q8        = 384;   // 256 = no boost, 384 = about +3.5 dB
+
+// The RGB LED is wired through a common anode: a pin pulled LOW lights it.
+constexpr bool LED_ACTIVE_LOW = true;
+
 constexpr uint32_t TRIGGER_DEBOUNCE_US = 4000;  // ignore re-triggers inside this
 constexpr uint32_t LED_FLASH_US        = 60000;
 
@@ -127,8 +159,10 @@ volatile uint32_t last_trigger_us = 0;
 uint16_t pitch_pot = 0, decay_pot = 0, click_pot = 0;
 uint16_t pitch_cv = 0, decay_cv = 0, click_cv = 0, gain_cv = 1023;
 
-float    gain = 1.0f;                       // smoothed VCA value, 0..1
-uint8_t  drive_mode = 0;
+uint16_t gain_last = 1023;                  // previous accent reading, for edges
+uint32_t accent_edge_us = 0;                // last rising edge on the accent input
+uint16_t accent_q8 = 256;                    // 256 = normal hit, more = accented
+uint8_t  drive_mode = DRIVE_CHORD;
 uint32_t glide_steps = 0, glide_counter = 0;
 uint8_t  click_level = 0;
 bool     led_active = false;
@@ -139,20 +173,11 @@ uint32_t led_end_us = 0;
 // two-pin mode, 3 and 11), so the colours are switched, not dimmed: purple is
 // red + blue lit together.
 void setLed(bool r, bool g, bool b){
-  digitalWrite(LED_RED_PIN, r ? HIGH : LOW);
-  digitalWrite(LED_GREEN_PIN, g ? HIGH : LOW);
-  digitalWrite(LED_BLUE_PIN, b ? HIGH : LOW);
-}
-
-void bootLedTest(){
-  // one channel at a time, so you can see which pin lights which colour
-  const uint8_t pins[3] = {LED_RED_PIN, LED_GREEN_PIN, LED_BLUE_PIN};
-  for (uint8_t i = 0; i < 3; i++){
-    digitalWrite(pins[i], HIGH);
-    delay(400);
-    digitalWrite(pins[i], LOW);
-    delay(150);
-  }
+  const uint8_t on  = LED_ACTIVE_LOW ? LOW  : HIGH;
+  const uint8_t off = LED_ACTIVE_LOW ? HIGH : LOW;
+  digitalWrite(LED_RED_PIN,   r ? on : off);
+  digitalWrite(LED_GREEN_PIN, g ? on : off);
+  digitalWrite(LED_BLUE_PIN,  b ? on : off);
 }
 
 // ------------------------------------------------------------- helpers -----
@@ -177,12 +202,14 @@ inline int16_t softClip(int32_t x){
   return (int16_t)(s * (int32_t)y);
 }
 
-inline int16_t hardDrive(int32_t x){ return cleanClip((x * 5) >> 2); }
+// Drive: extra gain first, then a clipper. The gentlest position is the soft
+// knee with no extra gain, the harshest drives the signal hard into the clip.
+inline int16_t hardDrive(int32_t x, uint8_t gain_shift){ return cleanClip(x << gain_shift); }
 
 inline int16_t shape(int32_t x){
-  if (drive_mode == 1) return softClip(x);
-  if (drive_mode == 2) return hardDrive(x);
-  return cleanClip(x);
+  if (drive_mode == DRIVE_FM)       return hardDrive(x, 2);   // x4 into the clip
+  if (drive_mode == DRIVE_ADDITIVE) return hardDrive(x, 1);   // x2
+  return softClip(x);                                        // chord: gentlest
 }
 
 // -------------------------------------------------------------- read in ----
@@ -199,20 +226,26 @@ void read_inputs(){
   } else {
     decay_cv  = mozziAnalogRead(DECAY_CV_PIN);
     click_cv  = mozziAnalogRead(CLICK_CV_PIN);
+    gain_last = gain_cv;
     gain_cv   = mozziAnalogRead(GAIN_CV_PIN);
+    // a gate that goes high on the accent input accents the hit it fires with,
+    // even if it stays high afterwards
+    if (gain_last < ACCENT_EDGE_FALL && gain_cv > ACCENT_EDGE_RISE)
+      accent_edge_us = mozziMicros();
   }
 }
 
 void read_switch(){
   bool sw1_open = digitalRead(SW_PIN_1);   // pull-ups: open = HIGH
   bool sw2_open = digitalRead(SW_PIN_2);
-  if      (!sw1_open) drive_mode = 0;      // position 1: clean
-  else if (!sw2_open) drive_mode = 2;      // position 3: hard
-  else                drive_mode = 1;      // middle: soft
+  if      (!sw1_open) drive_mode = DRIVE_FM;        // FM position
+  else if (!sw2_open) drive_mode = DRIVE_ADDITIVE;  // additive position
+  else                drive_mode = DRIVE_CHORD;     // chord position
 }
 
 // ------------------------------------------------------------ the kick -----
-void latch_and_start(float body_hz, float decay_ms, uint8_t click_mix){
+void latch_and_start(float body_hz, float decay_ms, uint8_t click_mix, uint16_t accent_mult){
+  accent_q8 = accent_mult;
   uint16_t d = (uint16_t)decay_ms;
 
   uint16_t t_d = (uint16_t)(d * ENV_D_FRACTION);
@@ -239,6 +272,10 @@ void latch_and_start(float body_hz, float decay_ms, uint8_t click_mix){
   glide_counter = glide_steps;
 
   click_level = (uint8_t)((uint16_t)click_mix * CLICK_MAX_LEVEL / 255);
+  if (accent_mult > 256){                          // an accented hit is brighter
+    click_level = (uint8_t)(((uint16_t)click_level * 5) / 4);
+    if (click_level > 255) click_level = 255;
+  }
   if (click_level > 0){
     click_env.setTimes(CLICK_ENV_A_MS, CLICK_ENV_D_MS, CLICK_ENV_S_MS, CLICK_ENV_R_MS);
     click_env.setLevels(CLICK_LEVEL_A, CLICK_LEVEL_D, CLICK_LEVEL_S, CLICK_LEVEL_R);
@@ -252,12 +289,6 @@ void latch_and_start(float body_hz, float decay_ms, uint8_t click_mix){
 void updateControl(){
   read_inputs();
   read_switch();
-
-  // A6 is the gain input: a CV-controlled VCA, normalled to 5 V so it is wide
-  // open when nothing is patched.
-  float target = potNorm(gain_cv);
-  if (target > 1.0f) target = 1.0f;
-  gain += (target - gain) * 0.25f;
 
   if (led_active && mozziMicros() >= led_end_us){
     setLed(false, false, false);
@@ -283,11 +314,15 @@ void updateControl(){
     if (c > 1.0f) c = 1.0f;
     uint8_t click_mix = (uint8_t)(c * 255.0f);
 
-    latch_and_start(body_hz, decay_ms, click_mix);
+    // accent: a cable resting low on A6 accents every hit, a gate on it
+    // accents the hit it fires with
+    uint16_t accent_mult = 256;
+    if (gain_cv < ACCENT_THRESHOLD || (mozziMicros() - accent_edge_us) < ACCENT_EDGE_US)
+      accent_mult = ACCENT_Q8;
 
-    // LED: purple on a trigger, red when the gain input is close to wide open
-    if (gain > 0.85f) setLed(true, false, false);
-    else              setLed(true, false, true);
+    latch_and_start(body_hz, decay_ms, click_mix, accent_mult);
+
+    setLed(true, true, false);   // orange
     led_active = true;
     led_end_us = mozziMicros() + LED_FLASH_US;
   }
@@ -305,17 +340,18 @@ AudioOutput updateAudio(){
 
   int32_t body = (int32_t)((uint8_t)body_env.next()) * (int8_t)body_osc.next();
 
-  int32_t mixed = body;
+  int32_t mixed = (body * BODY_MIX_NUM) >> 3;        // body takes 7/8 of full scale
   if (click_level){
     int32_t click = (int32_t)((uint8_t)click_env.next()) * (int8_t)click_osc.next();
     mixed += (click * click_level) / 255;            // additive, not a crossfade
   }
 
-  int32_t signal = mixed >> OUTPUT_SHIFT;            // scale to the +/-8191 range
-  int32_t driven = shape(signal);                    // drive switch
-  int32_t out    = (int32_t)(driven * (gain * 256.0f)) >> 8;   // VCA
+  // into the +/-8191 range, then the accent boost, then the drive switch: the
+  // shaper rounds off whatever overshoot that leaves, so nothing hard-clips
+  int32_t signal = ((mixed >> OUTPUT_SHIFT) * accent_q8) >> 8;
+  int32_t driven = shape(signal);
 
-  return MonoOutput::fromNBit(14, (int16_t)out).clip();
+  return MonoOutput::fromNBit(14, (int16_t)driven).clip();
 }
 
 // ------------------------------------------------------------- trigger -----
@@ -347,7 +383,7 @@ void setup(){
   pinMode(LED_GREEN_PIN, OUTPUT);
   pinMode(LED_BLUE_PIN, OUTPUT);
 
-  bootLedTest();
+  setLed(false, false, false);
 
   body_osc.setTable(SIN512_DATA);
   click_osc.setTable(SIN512_DATA);
