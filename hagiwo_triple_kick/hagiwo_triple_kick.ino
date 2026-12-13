@@ -138,7 +138,9 @@ constexpr uint16_t ACCENT_RISE_COUNTS   = 200;      // a jump this big in one co
                                                     // is a gate going high
 constexpr uint32_t ACCENT_RISE_WINDOW_US = 20000;   // a rise within this of the trigger
                                                     // belongs to this hit
-constexpr uint16_t ACCENT_Q8         = 448;      // 256 = no boost, 448 = about +4.9 dB.
+constexpr uint16_t ACCENT_Q8         = 512;      // 256 = no boost, 512 = about +6 dB, of
+                                                 // which the shaper passes about +4 at the
+                                                 // peak and the full boost at lower levels.
                                                  // The base level above is chosen so this
                                                  // boost is heard, not squashed by the shaper.
 
@@ -192,17 +194,18 @@ inline int16_t cleanClip(int32_t x){
   return (int16_t)x;
 }
 
-// Soft saturator: linear up to 7000, then a 1/8 slope, then a 1/64 slope, so a
-// normal hit passes almost untouched and only the peaks get rounded off. An
-// earlier version started its knee at 4096, which squashed every hit -- that is
-// why the gentlest switch position sounded noisier than the middle one.
+// Soft saturator: linear up to 7800, then a 1/8 slope, then a 1/64 slope. The
+// linear part has to reach ABOVE the level a normal hit peaks at (the body takes
+// BODY_MIX_NUM/8 of full scale, about 5060), otherwise the knee squashes every hit
+// and eats the accent boost with it: with the knee at 7000 the accent landed 1.6 dB
+// louder instead of 4. Keep this above the body's peak and above its accent.
 inline int16_t softClip(int32_t x){
   int32_t s = (x < 0) ? -1 : 1;
   uint32_t a = (x < 0) ? (uint32_t)(-x) : (uint32_t)x;
   uint32_t y;
-  if      (a <= 7000)  y = a;
-  else if (a <= 14000) y = 7000 + ((a - 7000) >> 3);
-  else                 y = 7875 + ((a - 14000) >> 6);
+  if      (a <= 7800)  y = a;
+  else if (a <= 14000) y = 7800 + ((a - 7800) >> 3);
+  else                 y = 8575 + ((a - 14000) >> 6);
   if (y > 8191) y = 8191;
   return (int16_t)(s * (int32_t)y);
 }
