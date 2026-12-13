@@ -49,7 +49,7 @@ change that.
 | decay CV | adds up to 60 % of extra decay. |
 | sweep pot | how far above the body the attack starts, 1x (no sweep, a plain sine) to 4.5x (a hard snap). The start frequency is capped at 700 Hz: pushed into the kHz range the sine table only has a handful of samples per cycle and the reconstruction turns into the crackle this firmware used to have. |
 | sweep CV | adds to the sweep depth, in the same units. |
-| accent in | accents the hit. The jack is normalled to 5 V, so unpatched is a normal hit; a cable patched with no gate is a normal hit too; a gate that is high at that trigger accents it (about +4 dB). The input only counts as patched once it has been seen low, and that is forgotten within half a second, so unplugging the jack stops the accent instead of leaving it on. |
+| accent in | accents the hit. What is watched is the edge: a gate that goes high around the trigger accents that hit (about +4 dB, ramped in over ~2 ms so it does not click). The jack is normalled to 5 V, so an unpatched one never rises and accents nothing, a cable with no gate accents nothing, and nothing lingers after the cable is pulled. The gate may arrive slightly after the trigger: the analog reading trails the control cycle by a few milliseconds, so the boost lands just inside the attack. |
 | trigger in | any gate on the mode jack; a rising edge fires, with a 4 ms debounce so a bouncing edge cannot double-hit. The edge is caught by a pin change interrupt and, as a safety net, by polling the pin at the control rate, so even a very short trigger lands. Note that this is edge triggered on purpose: a gate that never falls again is one hit, not one hit per step, so a sequencer that holds its outputs high for longer than the step spacing will look like it is skipping steps. |
 | switch | drive, climbing along the positions: one end is nearly untouched (a soft knee that only rounds the peaks), the middle drives 2x into that knee, the other end is 4x into a hard clip -- the harshest. Which physical position is which depends on how the switch is mounted, so flip the three `drive_mode` lines in `read_switch()` if yours climbs the other way. |
 | LED | a 180 ms flash (D8 red + D6 green) on each trigger, dark otherwise. The LED on this board lights on a HIGH pin, so `LED_ACTIVE_LOW` is off; flip it for a board wired the other way. |
@@ -75,7 +75,7 @@ The Nano clones on these boards usually carry the old bootloader. If the upload
 stops with `not in sync: resp=0x00`, add `:cpu=atmega328old` to the FQBN
 (`flash.sh` tries both for you). On a CH340 board it is the same story.
 
-Size: 8818 bytes of flash (28 %), 868 bytes of RAM (42 %).
+Size: 8736 bytes of flash (28 %), 868 bytes of RAM (42 %).
 
 ## How it differs from the original triple VCO firmware
 

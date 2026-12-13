@@ -134,11 +134,10 @@ constexpr uint8_t  DRIVE_ADDITIVE = 2;   // in between
 // patched once it has been seen low, and that is forgotten if it stays high.
 // This accents the hits whose gate is actually high, instead of every hit while a
 // cable is plugged in.
-constexpr uint16_t ACCENT_LOW_LEVEL  = 250;      // ADC counts, about 1.2 V
-constexpr uint16_t ACCENT_HIGH_LEVEL = 400;      // about 2.0 V, so a weak gate still counts
-constexpr uint32_t ACCENT_PATCH_US   = 500000;   // low seen this recently = patched.
-                                                 // Short on purpose: after unplugging the
-                                                 // jack the accent must stop, not linger.
+constexpr uint16_t ACCENT_RISE_COUNTS   = 200;      // a jump this big in one control cycle
+                                                    // is a gate going high
+constexpr uint32_t ACCENT_RISE_WINDOW_US = 20000;   // a rise within this of the trigger
+                                                    // belongs to this hit
 constexpr uint16_t ACCENT_Q8         = 448;      // 256 = no boost, 448 = about +4.9 dB.
                                                  // The base level above is chosen so this
                                                  // boost is heard, not squashed by the shaper.
@@ -163,9 +162,9 @@ bool trigger_poll_state = false;
 uint16_t pitch_pot = 0, decay_pot = 0, sweep_pot = 0;
 uint16_t pitch_cv = 0, decay_cv = 0, sweep_cv = 0, gain_cv = 1023;
 
-uint32_t accent_low_us = 0;                 // last time the accent input read low
-bool     accent_seen_low = false;           // has a jack ever pulled it low
-uint16_t accent_q8 = 256;                    // 256 = normal hit, more = accented
+bool     accent_flag = false;                // this hit is accented
+uint32_t accent_rise_us = 0;                 // when the accent input last jumped up
+uint16_t accent_q8 = 256;                    // ramped level: 256 = normal, more = accented
 uint8_t  drive_mode = DRIVE_CHORD;
 uint32_t glide_steps = 0, glide_counter = 0;
 float    sweep_depth = 3.5f;                 // set at each trigger
@@ -228,15 +227,21 @@ void read_inputs(){
     pitch_pot = mozziAnalogRead(PITCH_POT_PIN);
     decay_pot = mozziAnalogRead(DECAY_POT_PIN);
     sweep_pot = mozziAnalogRead(SWEEP_POT_PIN);
-    pitch_cv  = mozziAnalogRead(PITCH_CV_PIN);
   } else {
+    pitch_cv  = mozziAnalogRead(PITCH_CV_PIN);
     decay_cv  = mozziAnalogRead(DECAY_CV_PIN);
     sweep_cv  = mozziAnalogRead(SWEEP_CV_PIN);
-    gain_cv   = mozziAnalogRead(GAIN_CV_PIN);
-    if (gain_cv < ACCENT_LOW_LEVEL){       // a patched jack sits low between hits
-      accent_low_us = mozziMicros();
-      accent_seen_low = true;
-    }
+  }
+  // The accent input is read EVERY cycle. Its gate goes high at the same instant
+  // as the trigger, and the queued analog read hands back a value that is already
+  // a control cycle old, so the only way to see that edge is to watch closely and
+  // act on the jump: a gate that arrives with the trigger then accents the hit a
+  // few milliseconds into it, which the level ramp in updateAudio smooths over.
+  uint16_t previous = gain_cv;
+  gain_cv = mozziAnalogRead(GAIN_CV_PIN);
+  if (gain_cv > previous + ACCENT_RISE_COUNTS){
+    accent_flag = true;
+    accent_rise_us = mozziMicros();
   }
 }
 
@@ -249,8 +254,7 @@ void read_switch(){
 }
 
 // ------------------------------------------------------------ the kick -----
-void latch_and_start(float body_hz, float decay_ms, float sweep, uint16_t accent_mult){
-  accent_q8 = accent_mult;
+void latch_and_start(float body_hz, float decay_ms, float sweep){
   sweep_depth = sweep;
   uint16_t d = (uint16_t)decay_ms;
 
@@ -323,12 +327,12 @@ void updateControl(){
     if (s > 1.0f) s = 1.0f;
     float sweep = SWEEP_RATIO_MIN + s * (SWEEP_RATIO_MAX - SWEEP_RATIO_MIN);
 
-    // accent: only the hits whose gate is actually high on the accent input
-    bool accent_patched = accent_seen_low &&
-                          (mozziMicros() - accent_low_us) < ACCENT_PATCH_US;
-    uint16_t accent_mult = (accent_patched && gain_cv > ACCENT_HIGH_LEVEL) ? ACCENT_Q8 : 256;
+    // Accent: a rise long before this trigger belongs to another step, so this hit
+    // is plain. An unpatched jack (normalled to 5 V) never rises, so it can accent
+    // nothing and cannot linger after the cable is pulled either.
+    if ((mozziMicros() - accent_rise_us) > ACCENT_RISE_WINDOW_US) accent_flag = false;
 
-    latch_and_start(body_hz, decay_ms, sweep, accent_mult);
+    latch_and_start(body_hz, decay_ms, sweep);
 
     setLed(true, true, false);   // orange
     led_active = true;
@@ -351,6 +355,8 @@ AudioOutput updateAudio(){
 
   // into the +/-8191 range, then the accent boost, then the drive switch: the
   // shaper rounds off whatever overshoot that leaves, so nothing hard-clips
+  int32_t accent_step = ((int32_t)(accent_flag ? ACCENT_Q8 : 256) - (int32_t)accent_q8) >> 5;
+  accent_q8 = (uint16_t)((int32_t)accent_q8 + accent_step);   // ~2 ms ramp, no click
   int32_t signal = ((mixed >> OUTPUT_SHIFT) * accent_q8) >> 8;
   int32_t driven = shape(signal);
 
