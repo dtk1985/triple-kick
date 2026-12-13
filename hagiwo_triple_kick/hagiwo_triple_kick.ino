@@ -96,8 +96,8 @@ constexpr float SWEEP_START_MAX_HZ = 700.0f;
 constexpr float PITCH_CV_OCTAVES = 5.0f;   // 1 V/oct across a 0-5 V jack
 
 // Decay: exponential, so the pot is useful over its whole travel.
-constexpr float DECAY_MIN_MS    = 20.0f;
-constexpr float DECAY_MAX_MS    = 1200.0f;
+constexpr float DECAY_MIN_MS    = 90.0f;
+constexpr float DECAY_MAX_MS    = 1800.0f;
 constexpr float DECAY_CV_SPAN   = 0.6f;    // the jack can add up to 60 % more
 
 // Attack sweep duration, tied to the decay so long kicks do not click.
@@ -134,9 +134,11 @@ constexpr uint8_t  DRIVE_ADDITIVE = 2;   // in between
 // patched once it has been seen low, and that is forgotten if it stays high.
 // This accents the hits whose gate is actually high, instead of every hit while a
 // cable is plugged in.
-constexpr uint16_t ACCENT_LOW_LEVEL  = 300;      // ADC counts, about 1.5 V
-constexpr uint16_t ACCENT_HIGH_LEVEL = 600;      // about 2.9 V, so a 3.3 V gate counts
-constexpr uint32_t ACCENT_PATCH_US   = 5000000;  // low seen this recently = patched
+constexpr uint16_t ACCENT_LOW_LEVEL  = 250;      // ADC counts, about 1.2 V
+constexpr uint16_t ACCENT_HIGH_LEVEL = 400;      // about 2.0 V, so a weak gate still counts
+constexpr uint32_t ACCENT_PATCH_US   = 500000;   // low seen this recently = patched.
+                                                 // Short on purpose: after unplugging the
+                                                 // jack the accent must stop, not linger.
 constexpr uint16_t ACCENT_Q8         = 448;      // 256 = no boost, 448 = about +4.9 dB.
                                                  // The base level above is chosen so this
                                                  // boost is heard, not squashed by the shaper.
@@ -156,6 +158,7 @@ Line<uint32_t> glide;                       // phase increment sweep
 volatile bool trigger_event = false;
 volatile bool last_trigger_state = false;
 volatile uint32_t last_trigger_us = 0;
+bool trigger_poll_state = false;
 
 uint16_t pitch_pot = 0, decay_pot = 0, sweep_pot = 0;
 uint16_t pitch_cv = 0, decay_cv = 0, sweep_cv = 0, gain_cv = 1023;
@@ -280,6 +283,20 @@ void latch_and_start(float body_hz, float decay_ms, float sweep, uint16_t accent
 void updateControl(){
   read_inputs();
   read_switch();
+
+  // Second trigger path. The pin change interrupt catches the edge, but a very
+  // short gate can already be over by the time the ISR reads the pin, and the
+  // pulse is lost. Polling the level once per control cycle catches those; the
+  // debounce in the ISR and here is shared, so one gate still means one hit.
+  bool trig_now = digitalRead(TRIGGER_PIN);
+  if (trig_now && !trigger_poll_state){
+    uint32_t now = micros();          // same clock the ISR debounce uses
+    if (now - last_trigger_us > TRIGGER_DEBOUNCE_US){
+      trigger_event = true;
+      last_trigger_us = now;
+    }
+  }
+  trigger_poll_state = trig_now;
 
   if (led_active && mozziMicros() >= led_end_us){
     setLed(false, false, false);
