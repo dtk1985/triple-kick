@@ -95,8 +95,13 @@ Everything worth touching is a `#define` or `constexpr` at the top of
 `hagiwo_triple_kick.ino`: pitch range, the sweep depth range and its 700 Hz
 ceiling, decay range, envelope fractions, the mix headroom (`BODY_MIX_NUM` and
 `OUTPUT_SHIFT`, which also decide how loud the accent can get before the shaper
-flattens it), the accent levels and boost, the drive amounts, trigger debounce,
-LED flash length.
+flattens it), the accent edge threshold, window and boost, the drive amounts,
+trigger debounce, LED flash length.
+
+The pitch, decay and sweep CVs are read across two alternating control cycles and
+sampled at the trigger, so a CV that changes on the very same clock edge as the
+gate can lag by one control cycle (about 8 ms). A CV that has already settled when
+the gate arrives, which is the usual case, is read exactly.
 
 ## Credits
 
