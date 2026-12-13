@@ -19,8 +19,8 @@
     A5  sweep CV       the P2 CV jack
     A6  accent in      the original gain input, now an accent input
     A2  trigger        the original mode CV jack, used as the trigger input
-    D4  switch         drive switch, FM position (SW1 closed)
-    D5  switch         drive switch, additive position (SW2 closed)
+    D4  switch         drive switch, hard clip position (SW1 closed)
+    D5  switch         drive switch, gentlest position (SW2 closed)
     D6  LED green
     D7  LED blue
     D8  LED red

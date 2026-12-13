@@ -21,19 +21,20 @@ input and a three-position drive switch.
 | --- | --- | --- |
 | A0 | pitch pot | FRQ pot |
 | A7 | pitch CV, 1 V/oct | V/oct input |
-| A3 | decay pot | P2 pot |
+| A3 | decay pot | P1 pot |
 | A4 | decay CV | P1 CV jack |
 | A1 | sweep pot | P2 pot |
 | A5 | sweep CV | P2 CV jack |
 | A6 | accent in | gain input |
 | A2 | trigger in | mode CV jack |
-| D4, D5 | drive switch | engine switch |
+| D4, D5 | drive switch | mode switch |
 | D6, D7, D8 | RGB LED (green, blue, red) | LEDs |
-
-The two pot BODIES are mounted swapped on this board, the two jacks are not:
-decay is the A3 pot with the A4 jack, the sweep pot the A1 one with the A5 jack. The four
-`..._PIN` defines at the top of the sketch are the only place to change that.
 | D9, D10 | audio out | audio out |
+
+The two pot BODIES sit on each other's footprints on this board, the two jacks do
+not: the P1 pot is on A3 while its jack is on A4, the P2 pot is on A1 with its jack
+on A5. The four `..._PIN` defines at the top of the sketch are the only place to
+change that.
 
 ## Controls
 
@@ -47,7 +48,7 @@ decay is the A3 pot with the A4 jack, the sweep pot the A1 one with the A5 jack.
 | sweep CV | adds to the sweep depth, in the same units. |
 | accent in | accents the hit. The jack is normalled to 5 V, so unpatched is a normal hit; a cable patched with no gate is a normal hit too; a gate that is high at that trigger accents it (about +4 dB). The firmware only treats the input as patched once it has seen it low, otherwise the normalled 5 V would accent everything. |
 | trigger | any gate on the mode jack; a rising edge fires, with a 4 ms debounce so a bouncing edge cannot double-hit. |
-| switch | drive, climbing from one end to the other: position 1 is nearly untouched (a soft knee that only rounds the peaks), the middle drives 2x into that knee, position 3 is 4x into a hard clip -- the harshest. |
+| switch | drive, climbing along the positions: one end is nearly untouched (a soft knee that only rounds the peaks), the middle drives 2x into that knee, the other end is 4x into a hard clip -- the harshest. Which physical position is which depends on how the switch is mounted, so flip the three `drive_mode` lines in `read_switch()` if yours climbs the other way. |
 | LED | a 180 ms flash (D8 red + D6 green) on each trigger, dark otherwise. The LED on this board lights on a HIGH pin, so `LED_ACTIVE_LOW` is off; flip it for a board wired the other way. |
 
 ## Build and flash
